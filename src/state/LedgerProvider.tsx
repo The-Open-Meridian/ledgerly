@@ -373,31 +373,38 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     );
   }, []);
 
+  const loadingWorkspacesRef = useRef(false);
+
   const loadSupabaseWorkspaces = useCallback(async () => {
-    if (!supabase) return;
-    const { data: memberships } = await supabase
-      .from('workspace_members')
-      .select('role, workspaces ( id, name, industry, currency, created_at )');
+    if (!supabase || loadingWorkspacesRef.current) return;
+    loadingWorkspacesRef.current = true;
+    try {
+      const { data: memberships } = await supabase
+        .from('workspace_members')
+        .select('role, workspaces ( id, name, industry, currency, created_at )');
 
-    const loaded: Workspace[] = [];
-    for (const m of memberships ?? []) {
-      const w = Array.isArray(m.workspaces) ? m.workspaces[0] : m.workspaces;
-      if (!w) continue;
-      loaded.push({
-        id: w.id,
-        name: w.name,
-        industry: w.industry,
-        currency: w.currency,
-        role: m.role,
-        createdAt: w.created_at,
-      });
-    }
-
-    if (loaded.length > 0) {
-      setActiveWorkspaceId((prev) => prev ?? loaded[0].id);
-      for (const ws of loaded) {
-        await loadSupabaseWorkspaceData(ws);
+      const loaded: Workspace[] = [];
+      for (const m of memberships ?? []) {
+        const w = Array.isArray(m.workspaces) ? m.workspaces[0] : m.workspaces;
+        if (!w) continue;
+        loaded.push({
+          id: w.id,
+          name: w.name,
+          industry: w.industry,
+          currency: w.currency,
+          role: m.role,
+          createdAt: w.created_at,
+        });
       }
+
+      if (loaded.length > 0) {
+        setActiveWorkspaceId((prev) => prev ?? loaded[0].id);
+        for (const ws of loaded) {
+          await loadSupabaseWorkspaceData(ws);
+        }
+      }
+    } finally {
+      loadingWorkspacesRef.current = false;
     }
   }, [loadSupabaseWorkspaceData]);
 
