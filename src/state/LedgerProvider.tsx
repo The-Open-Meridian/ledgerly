@@ -27,12 +27,26 @@ import {
   saveWorkspaceSnapshotLocally,
 } from '../core/offlineDb';
 import { buildGoogleDriveOAuthUrl, isSupabaseConfigured, supabase } from '../core/supabaseClient';
+import {
+  handleDirectDriveAuthHash,
+  isSupabaseOutageOrQuotaError,
+  loadDirectDriveMeta,
+  loadDirectDriveToken,
+  pullWorkspacesFromDirectDrive,
+  saveDirectDriveMeta,
+  saveDirectDriveToken,
+  startDirectGoogleDriveAuth,
+  syncSnapshotToDirectDrive,
+  type DirectDriveMeta,
+  type DirectDriveToken,
+} from '../core/googleDriveFallback';
 
 interface LedgerContextValue {
   // Auth & Connectivity
   authLoading: boolean;
   user: UserProfile | null;
   mode: 'supabase' | 'local';
+  supabaseHealth: 'healthy' | 'degraded' | 'unavailable';
   isOnline: boolean;
   offlinePendingCount: number;
   supabaseConfigured: boolean;
@@ -84,6 +98,15 @@ interface LedgerContextValue {
   getCurrentSnapshot: () => WorkspaceSnapshot | null;
   restoreFromSnapshot: (snapshot: WorkspaceSnapshot) => Promise<void>;
 
+  // Direct Zero-Backend Google Drive Failover (works even if Supabase is paused, full, or offline)
+  directDriveToken: DirectDriveToken | null;
+  directDriveMeta: DirectDriveMeta;
+  connectDirectGoogleDrive: () => void;
+  disconnectDirectGoogleDrive: () => void;
+  toggleDirectDriveAutoSync: (enabled: boolean) => void;
+  syncActiveToDirectDrive: (datedCopy?: boolean) => Promise<string>;
+  pullAllFromDirectDrive: () => Promise<string>;
+
   toast: string | null;
   showToast: (msg: string) => void;
 }
@@ -128,6 +151,11 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [authLoading, setAuthLoading] = useState(true);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [mode, setMode] = useState<'supabase' | 'local'>(isSupabaseConfigured ? 'supabase' : 'local');
+  const [supabaseHealth, setSupabaseHealth] = useState<'healthy' | 'degraded' | 'unavailable'>(
+    isSupabaseConfigured ? 'healthy' : 'unavailable',
+  );
+  const [directDriveToken, setDirectDriveToken] = useState<DirectDriveToken | null>(() => loadDirectDriveToken());
+  const [directDriveMeta, setDirectDriveMeta] = useState<DirectDriveMeta>(() => loadDirectDriveMeta());
   const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
   const [offlinePendingCount, setOfflinePendingCount] = useState(0);
 
@@ -156,10 +184,26 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const activeSnapshot = activeWorkspaceId ? snapshots[activeWorkspaceId] ?? null : null;
 
-  const persistSnapshot = useCallback((next: WorkspaceSnapshot) => {
-    setSnapshots((prev) => ({ ...prev, [next.workspace.id]: next }));
-    void saveWorkspaceSnapshotLocally(next);
-  }, []);
+  const persistSnapshot = useCallback(
+    (next: WorkspaceSnapshot) => {
+      setSnapshots((prev) => ({ ...prev, [next.workspace.id]: next }));
+      void saveWorkspaceSnapshotLocally(next);
+
+      // Automatic Google Drive failover / direct vault sync (zero dependency on Supabase)
+      const token = loadDirectDriveToken();
+      const meta = loadDirectDriveMeta();
+      if (token && navigator.onLine && (meta.autoSyncOnChange || supabaseHealth === 'unavailable' || mode === 'local')) {
+        void syncSnapshotToDirectDrive(next, false)
+          .then(({ meta: updated }) => setDirectDriveMeta(updated))
+          .catch((err) => {
+            const failedMeta = { ...meta, lastError: String(err) };
+            saveDirectDriveMeta(failedMeta);
+            setDirectDriveMeta(failedMeta);
+          });
+      }
+    },
+    [mode, supabaseHealth],
+  );
 
   // Load workspace data from Supabase (Authoritative Source of Truth)
   const loadSupabaseWorkspaceData = useCallback(async (ws: Workspace) => {
@@ -401,6 +445,13 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       await refreshOutboxCount();
 
+      // Handle Direct Google Drive OAuth callback (#access_token=...&state=ledgerly_direct_drive)
+      const directTok = await handleDirectDriveAuthHash();
+      if (directTok) {
+        setDirectDriveToken(directTok);
+        showToast(`Google Drive Vault connected (${directTok.email || 'ready'}) — zero Supabase dependency!`);
+      }
+
       if (supabase) {
         const { data } = await supabase.auth.getSession();
         const sessionUser = data.session?.user;
@@ -550,13 +601,28 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       await refreshOutboxCount();
       return 'pending_offline';
     }
-    const { error } = await supabase.from(table).upsert(dbPayload, { onConflict: 'id' });
-    if (error) {
+    try {
+      const { error } = await supabase.from(table).upsert(dbPayload, { onConflict: 'id' });
+      if (error) {
+        if (isSupabaseOutageOrQuotaError(error)) {
+          setSupabaseHealth('unavailable');
+        } else {
+          setSupabaseHealth('degraded');
+        }
+        await enqueueOfflineUpsert({ id, table, workspaceId, payload: dbPayload });
+        await refreshOutboxCount();
+        return 'pending_offline';
+      }
+      setSupabaseHealth('healthy');
+      return 'synced';
+    } catch (err) {
+      if (isSupabaseOutageOrQuotaError({ message: String(err) })) {
+        setSupabaseHealth('unavailable');
+      }
       await enqueueOfflineUpsert({ id, table, workspaceId, payload: dbPayload });
       await refreshOutboxCount();
       return 'pending_offline';
     }
-    return 'synced';
   };
 
   const addProject = async (input: Omit<Project, 'id' | 'workspaceId'>) => {
@@ -897,12 +963,65 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     showToast(`Restored "${remapped.workspace.name}" (${remapped.transactions.length} transactions).`);
   };
 
+  const connectDirectGoogleDrive = () => {
+    const ok = startDirectGoogleDriveAuth();
+    if (!ok) {
+      showToast('Set VITE_GOOGLE_CLIENT_ID in .env (or GitHub Secrets) to enable Direct Google Drive Failover.');
+    }
+  };
+
+  const disconnectDirectGoogleDrive = () => {
+    saveDirectDriveToken(null);
+    setDirectDriveToken(null);
+    showToast('Disconnected Direct Google Drive Vault.');
+  };
+
+  const toggleDirectDriveAutoSync = (enabled: boolean) => {
+    const next = { ...directDriveMeta, autoSyncOnChange: enabled };
+    saveDirectDriveMeta(next);
+    setDirectDriveMeta(next);
+    showToast(enabled ? 'Auto-sync to Google Drive Vault enabled.' : 'Auto-sync to Google Drive Vault paused.');
+  };
+
+  const syncActiveToDirectDrive = async (datedCopy = false): Promise<string> => {
+    if (!activeSnapshot) return 'No active workspace to sync.';
+    try {
+      const { meta } = await syncSnapshotToDirectDrive(activeSnapshot, datedCopy);
+      setDirectDriveMeta(meta);
+      return datedCopy
+        ? `Saved dated backup snapshot in Google Drive -> ${meta.folderName}.`
+        : `Synced "${activeSnapshot.workspace.name}" to Google Drive -> ${meta.folderName}.`;
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+  };
+
+  const pullAllFromDirectDrive = async (): Promise<string> => {
+    try {
+      const pulled = await pullWorkspacesFromDirectDrive();
+      if (pulled.length === 0) return 'No Ledgerly workspace files found in Google Drive -> Ledgerly Vault.';
+      setSnapshots((prev) => {
+        const next = { ...prev };
+        for (const s of pulled) {
+          next[s.workspace.id] = s;
+          void saveWorkspaceSnapshotLocally(s);
+        }
+        return next;
+      });
+      setActiveWorkspaceId((cur) => cur ?? pulled[0].workspace.id);
+      return `Restored ${pulled.length} workspace(s) directly from Google Drive Vault.`;
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+  };
+
   const workspaces = useMemo(() => Object.values(snapshots).map((s) => s.workspace), [snapshots]);
 
   const value: LedgerContextValue = {
     authLoading,
     user,
     mode,
+    supabaseHealth,
     isOnline,
     offlinePendingCount,
     supabaseConfigured: isSupabaseConfigured,
@@ -944,6 +1063,13 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     flushOfflineQueue,
     getCurrentSnapshot: () => activeSnapshot,
     restoreFromSnapshot,
+    directDriveToken,
+    directDriveMeta,
+    connectDirectGoogleDrive,
+    disconnectDirectGoogleDrive,
+    toggleDirectDriveAutoSync,
+    syncActiveToDirectDrive,
+    pullAllFromDirectDrive,
     toast,
     showToast,
   };

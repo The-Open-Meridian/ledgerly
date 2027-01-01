@@ -10,6 +10,7 @@ import {
   toPaise,
 } from './finance';
 import { parseAndValidateSnapshot } from './excelExport';
+import { isSupabaseOutageOrQuotaError } from './googleDriveFallback';
 import type { Budget, Category, PaymentObligation, Project, Transaction, WorkspaceSnapshot } from '../types/ledger';
 
 const WS_ID = '11111111-1111-1111-1111-111111111111';
@@ -187,5 +188,14 @@ describe('Ledgerly financial engine', () => {
     expect(restored.workspace.name).toBe('BuildCo');
     expect(restored.transactions).toHaveLength(5);
     expect(() => parseAndValidateSnapshot('{"invalid":true}')).toThrow();
+  });
+
+  it('detects Supabase outage, paused project, and quota-full errors for Google Drive failover', () => {
+    expect(isSupabaseOutageOrQuotaError({ status: 507, message: 'Insufficient Storage' })).toBe(true);
+    expect(isSupabaseOutageOrQuotaError({ status: 402, message: 'Plan quota exceeded' })).toBe(true);
+    expect(isSupabaseOutageOrQuotaError({ message: 'Project is paused due to inactivity' })).toBe(true);
+    expect(isSupabaseOutageOrQuotaError({ code: '53100', message: 'disk full' })).toBe(true);
+    expect(isSupabaseOutageOrQuotaError({ message: 'TypeError: Failed to fetch' })).toBe(true);
+    expect(isSupabaseOutageOrQuotaError({ status: 400, code: '23505', message: 'duplicate key value' })).toBe(false);
   });
 });

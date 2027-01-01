@@ -33,7 +33,7 @@ const NAV_ITEMS: Array<{ key: NavKey; label: string; icon: React.ComponentType<{
 ];
 
 const LedgerlyShell: React.FC = () => {
-  const { authLoading, user, activeWorkspace, isOnline, offlinePendingCount, mode, toast } = useLedger();
+  const { authLoading, user, activeWorkspace, isOnline, offlinePendingCount, mode, supabaseHealth, directDriveToken, toast } = useLedger();
   const [nav, setNav] = useState<NavKey>('overview');
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [quickAddProjectId, setQuickAddProjectId] = useState<string | undefined>(undefined);
@@ -99,7 +99,15 @@ const LedgerlyShell: React.FC = () => {
           <div className="flex items-center gap-1.5 text-[#5C635E]">
             {isOnline ? <Cloud className="w-3.5 h-3.5 text-[#15803D]" /> : <CloudOff className="w-3.5 h-3.5 text-[#B45309]" />}
             <span>
-              {isOnline ? (mode === 'supabase' ? 'Supabase Live' : 'Local Persistent') : 'Offline Mode'}
+              {!isOnline
+                ? 'Offline Mode'
+                : supabaseHealth === 'unavailable' && directDriveToken
+                  ? 'Drive Failover Active'
+                  : mode === 'supabase'
+                    ? 'Supabase Live'
+                    : directDriveToken
+                      ? 'Google Drive Vault'
+                      : 'Local Persistent'}
               {offlinePendingCount > 0 ? ` · ${offlinePendingCount} pending` : ''}
             </span>
           </div>

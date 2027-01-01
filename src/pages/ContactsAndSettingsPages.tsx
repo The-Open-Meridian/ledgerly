@@ -116,6 +116,7 @@ export const BackupSyncPage: React.FC = () => {
     transactions,
     obligations,
     mode,
+    supabaseHealth,
     isOnline,
     offlinePendingCount,
     googleStatus,
@@ -129,6 +130,13 @@ export const BackupSyncPage: React.FC = () => {
     flushOfflineQueue,
     getCurrentSnapshot,
     restoreFromSnapshot,
+    directDriveToken,
+    directDriveMeta,
+    connectDirectGoogleDrive,
+    disconnectDirectGoogleDrive,
+    toggleDirectDriveAutoSync,
+    syncActiveToDirectDrive,
+    pullAllFromDirectDrive,
     showToast,
   } = useLedger();
 
@@ -163,7 +171,7 @@ export const BackupSyncPage: React.FC = () => {
           {isOnline ? <Cloud className="w-5 h-5 text-[#15803D]" /> : <CloudOff className="w-5 h-5 text-[#B45309]" />}
           <div>
             <div className="text-sm font-bold text-[#1C1F1D]">
-              Hop 1: Device Offline Queue → Supabase ({mode === 'supabase' ? 'Connected' : 'Local Mode'})
+              Hop 1: Device Offline Queue → Supabase ({mode === 'supabase' ? supabaseHealth : 'Local Mode'})
             </div>
             <div className="text-xs text-[#5C635E]">
               {isOnline ? 'Online' : 'Offline'} · {offlinePendingCount} record(s) queued locally in IndexedDB
@@ -178,6 +186,111 @@ export const BackupSyncPage: React.FC = () => {
           >
             Flush Offline Queue Now
           </button>
+        )}
+      </div>
+
+      {/* Zero-Dependency Google Drive Failover Vault (No Supabase Required!) */}
+      <div className="rounded-2xl bg-[#E7F0EC]/60 border border-[#1B4D3E]/30 p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <HardDrive className="w-5 h-5 text-[#1B4D3E]" />
+            <div>
+              <div className="text-sm font-bold text-[#1C1F1D]">
+                Zero-Dependency Google Drive Failover ({directDriveMeta.folderName})
+              </div>
+              <div className="text-xs text-[#5C635E]">
+                {directDriveToken
+                  ? `Connected directly as ${directDriveToken.email || 'Google Drive user'} · Works even if Supabase is paused, full, or offline`
+                  : 'Connect directly from your browser so Ledgerly auto-syncs to your Google Drive folder with zero Supabase dependency.'}
+              </div>
+            </div>
+          </div>
+
+          {directDriveToken ? (
+            <button
+              type="button"
+              onClick={disconnectDirectGoogleDrive}
+              className="px-3.5 py-2 rounded-xl border border-[#E5DFD0] bg-white text-xs font-semibold text-[#B91C1C]"
+            >
+              Disconnect Drive Vault
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={connectDirectGoogleDrive}
+              className="px-4 py-2 rounded-xl bg-[#1B4D3E] text-white text-xs font-semibold"
+            >
+              Connect Drive Failover Directly
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-4 text-xs text-[#1C1F1D]">
+          <label className="inline-flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={directDriveMeta.autoSyncOnChange}
+              onChange={(e) => toggleDirectDriveAutoSync(e.target.checked)}
+              className="accent-[#1B4D3E]"
+            />
+            <span>Auto-sync every change directly to Google Drive ({directDriveMeta.folderName})</span>
+          </label>
+          {directDriveMeta.lastSyncedAt && (
+            <span className="text-[#5C635E]">
+              Last Drive Vault sync: <strong>{new Date(directDriveMeta.lastSyncedAt).toLocaleString()}</strong>
+            </span>
+          )}
+          {directDriveMeta.folderWebUrl && (
+            <a
+              href={directDriveMeta.folderWebUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="text-[#1B4D3E] font-semibold hover:underline"
+            >
+              Open Folder in Drive →
+            </a>
+          )}
+        </div>
+
+        {directDriveToken && (
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={async () => {
+                setBusyMsg('Syncing workspace directly to Google Drive...');
+                const msg = await syncActiveToDirectDrive(false);
+                setBusyMsg(null);
+                showToast(msg);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1B4D3E] text-white text-xs font-semibold"
+            >
+              <RefreshCw className="w-3.5 h-3.5" /> Sync to Drive Vault Now
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                setBusyMsg('Saving dated backup copy to Google Drive...');
+                const msg = await syncActiveToDirectDrive(true);
+                setBusyMsg(null);
+                showToast(msg);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-[#E5DFD0] text-[#1C1F1D] text-xs font-semibold"
+            >
+              <HardDrive className="w-3.5 h-3.5" /> Save Dated Drive Copy
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                setBusyMsg('Pulling workspaces from Google Drive Vault...');
+                const msg = await pullAllFromDirectDrive();
+                setBusyMsg(null);
+                showToast(msg);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-[#1B4D3E]/40 text-[#1B4D3E] text-xs font-semibold"
+            >
+              <Download className="w-3.5 h-3.5" /> Pull Workspaces from Drive
+            </button>
+          </div>
         )}
       </div>
 
