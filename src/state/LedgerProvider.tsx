@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   INDUSTRY_TEMPLATES,
   type Account,
@@ -316,7 +316,9 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       })),
     };
 
-    persistSnapshot(snap);
+    // Remote read from Supabase: update local cache without re-triggering Drive write loop
+    setSnapshots((prev) => ({ ...prev, [snap.workspace.id]: snap }));
+    void saveWorkspaceSnapshotLocally(snap);
 
     if (giRes.data) {
       setGoogleStatus({
@@ -369,7 +371,7 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         createdAt: b.created_at,
       })),
     );
-  }, [persistSnapshot]);
+  }, []);
 
   const loadSupabaseWorkspaces = useCallback(async () => {
     if (!supabase) return;
@@ -425,11 +427,21 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return synced;
   }, [mode, activeSnapshot, loadSupabaseWorkspaceData, refreshOutboxCount, showToast]);
 
-  // Bootstrap Auth + IndexedDB + Google Drive OAuth callback
+  const flushOfflineQueueRef = useRef(flushOfflineQueue);
+  flushOfflineQueueRef.current = flushOfflineQueue;
+  const loadSupabaseWorkspacesRef = useRef(loadSupabaseWorkspaces);
+  loadSupabaseWorkspacesRef.current = loadSupabaseWorkspaces;
+  const showToastRef = useRef(showToast);
+  showToastRef.current = showToast;
+  const refreshOutboxCountRef = useRef(refreshOutboxCount);
+  refreshOutboxCountRef.current = refreshOutboxCount;
+
+  // Bootstrap Auth + IndexedDB + Google Drive OAuth callback ONCE on mount
   useEffect(() => {
+    let active = true;
     const onOnline = () => {
       setIsOnline(true);
-      void flushOfflineQueue();
+      void flushOfflineQueueRef.current();
     };
     const onOffline = () => setIsOnline(false);
     window.addEventListener('online', onOnline);
@@ -437,23 +449,26 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const bootstrap = async () => {
       const localSnaps = await loadAllLocalSnapshots();
+      if (!active) return;
       if (localSnaps.length > 0) {
         const map: Record<string, WorkspaceSnapshot> = {};
         for (const s of localSnaps) map[s.workspace.id] = s;
         setSnapshots(map);
         setActiveWorkspaceId(localSnaps[0].workspace.id);
       }
-      await refreshOutboxCount();
+      await refreshOutboxCountRef.current();
 
       // Handle Direct Google Drive OAuth callback (#access_token=...&state=ledgerly_direct_drive)
       const directTok = await handleDirectDriveAuthHash();
+      if (!active) return;
       if (directTok) {
         setDirectDriveToken(directTok);
-        showToast(`Google Drive Vault connected (${directTok.email || 'ready'}) — zero Supabase dependency!`);
+        showToastRef.current(`Google Drive Vault connected (${directTok.email || 'ready'}) — zero Supabase dependency!`);
       }
 
       if (supabase) {
         const { data } = await supabase.auth.getSession();
+        if (!active) return;
         const sessionUser = data.session?.user;
         if (sessionUser) {
           setUser({
@@ -463,7 +478,7 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             avatarUrl: sessionUser.user_metadata?.avatar_url,
           });
           setMode('supabase');
-          await loadSupabaseWorkspaces();
+          await loadSupabaseWorkspacesRef.current();
 
           // Handle Google Drive OAuth callback if returning from consent screen
           const params = new URLSearchParams(window.location.search);
@@ -480,18 +495,19 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             params.delete('scope');
             window.history.replaceState({}, '', `${window.location.pathname}${params.toString() ? `?${params}` : ''}`);
             if (!error) {
-              showToast('Google Drive & Sheets connected!');
-              await loadSupabaseWorkspaces();
+              showToastRef.current('Google Drive & Sheets connected!');
+              await loadSupabaseWorkspacesRef.current();
             }
           }
         }
       }
-      setAuthLoading(false);
+      if (active) setAuthLoading(false);
     };
 
     void bootstrap();
 
-    const sub = supabase?.auth.onAuthStateChange((_event, session) => {
+    const sub = supabase?.auth.onAuthStateChange((event, session) => {
+      if (event === 'INITIAL_SESSION') return;
       if (session?.user) {
         setUser({
           id: session.user.id,
@@ -500,18 +516,21 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           avatarUrl: session.user.user_metadata?.avatar_url,
         });
         setMode('supabase');
-        void loadSupabaseWorkspaces();
-      } else {
+        if (event === 'SIGNED_IN') {
+          void loadSupabaseWorkspacesRef.current();
+        }
+      } else if (event === 'SIGNED_OUT') {
         setUser(null);
       }
     });
 
     return () => {
+      active = false;
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
       sub?.data.subscription.unsubscribe();
     };
-  }, [flushOfflineQueue, loadSupabaseWorkspaces, refreshOutboxCount, showToast]);
+  }, []);
 
   const enterLocalMode = useCallback(() => {
     setMode('local');
@@ -583,7 +602,9 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
     const snap = makeDefaultLocalSnapshot(name, industry);
     snap.workspace.currency = currency;
-    persistSnapshot(snap);
+    // Remote read from Supabase: update local cache without re-triggering Drive write loop
+    setSnapshots((prev) => ({ ...prev, [snap.workspace.id]: snap }));
+    void saveWorkspaceSnapshotLocally(snap);
     setActiveWorkspaceId(snap.workspace.id);
     showToast(`Workspace "${name}" created.`);
   };
