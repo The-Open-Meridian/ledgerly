@@ -5,7 +5,7 @@
 
 import type { WorkspaceSnapshot } from '../types/ledger';
 import { GOOGLE_CLIENT_ID, GOOGLE_REDIRECT_URI } from './supabaseClient';
-import { parseAndValidateSnapshot } from './excelExport';
+import { buildLedgerlyWorkbookBuffer, parseAndValidateSnapshot } from './excelExport';
 
 const DRIVE_TOKEN_KEY = 'ledgerly.drive.direct.token.v1';
 const DRIVE_META_KEY = 'ledgerly.drive.direct.meta.v1';
@@ -24,7 +24,9 @@ export interface DirectDriveMeta {
   autoSyncOnChange: boolean;
   lastSyncedAt?: string;
   lastError?: string;
-  fileIdsByWorkspace: Record<string, string>; // workspaceId -> Drive fileId
+  fileIdsByWorkspace: Record<string, string>; // workspaceId -> JSON backup Drive fileId
+  sheetIdsByWorkspace: Record<string, string>; // workspaceId -> Google Sheet fileId
+  sheetUrlsByWorkspace: Record<string, string>; // workspaceId -> Google Sheet direct URL
 }
 
 export function isSupabaseOutageOrQuotaError(error: { message?: string; code?: string; status?: number } | null | undefined): boolean {
@@ -76,6 +78,8 @@ export function loadDirectDriveMeta(): DirectDriveMeta {
     folderName: VAULT_FOLDER_NAME,
     autoSyncOnChange: true,
     fileIdsByWorkspace: {},
+    sheetIdsByWorkspace: {},
+    sheetUrlsByWorkspace: {},
   };
   if (typeof localStorage === 'undefined') return fallback;
   try {
@@ -285,6 +289,97 @@ export async function syncSnapshotToDirectDrive(
     fileId = data.id;
   }
 
+  // Also upload/update a formatted multi-tab Google Sheet (converted from Excel .xlsx)
+  // right inside Ledgerly Vault so the user can open and view it directly in Google Sheets!
+  let sheetId = datedCopy ? undefined : meta.sheetIdsByWorkspace?.[snapshot.workspace.id];
+  let sheetUrl = datedCopy ? undefined : meta.sheetUrlsByWorkspace?.[snapshot.workspace.id];
+
+  try {
+    const xlsxBuffer = await buildLedgerlyWorkbookBuffer({
+      workspace: snapshot.workspace,
+      projects: snapshot.projects,
+      categories: snapshot.categories,
+      contacts: snapshot.contacts,
+      transactions: snapshot.transactions,
+      obligations: snapshot.obligations,
+      reportTitle: snapshot.workspace.name,
+    });
+    const sheetTitle = datedCopy
+      ? `${snapshot.workspace.name} — Backup ${new Date().toISOString().slice(0, 10)}`
+      : `Ledgerly — ${snapshot.workspace.name}`;
+
+    const xlsxMime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+    if (!datedCopy && !sheetId) {
+      const qSheet = encodeURIComponent(
+        `name='${sheetTitle.replace(/'/g, "\\'")}' and '${folderId}' in parents and mimeType='application/vnd.google-apps.spreadsheet' and trashed=false`,
+      );
+      const findSheet = await fetch(
+        `https://www.googleapis.com/drive/v3/files?q=${qSheet}&fields=files(id,webViewLink)&pageSize=1`,
+        { headers: { Authorization: `Bearer ${token.accessToken}` } },
+      );
+      if (findSheet.ok) {
+        const d = (await findSheet.json()) as { files?: Array<{ id: string; webViewLink?: string }> };
+        sheetId = d.files?.[0]?.id;
+        sheetUrl = d.files?.[0]?.webViewLink;
+      }
+    }
+
+    if (sheetId) {
+      const patchSheet = await fetch(
+        `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(sheetId)}?uploadType=media&fields=id,webViewLink`,
+        {
+          method: 'PATCH',
+          headers: {
+            Authorization: `Bearer ${token.accessToken}`,
+            'Content-Type': xlsxMime,
+          },
+          body: xlsxBuffer,
+        },
+      );
+      if (patchSheet.ok) {
+        const updatedSheet = (await patchSheet.json()) as { id: string; webViewLink?: string };
+        sheetId = updatedSheet.id;
+        sheetUrl = updatedSheet.webViewLink ?? sheetUrl;
+      }
+    } else {
+      const boundary = `ledgerly_xlsx_${crypto.randomUUID()}`;
+      const metaPart = new TextEncoder().encode(
+        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n` +
+          JSON.stringify({
+            name: sheetTitle,
+            mimeType: 'application/vnd.google-apps.spreadsheet',
+            parents: [folderId],
+          }) +
+          `\r\n--${boundary}\r\nContent-Type: ${xlsxMime}\r\n\r\n`,
+      );
+      const endPart = new TextEncoder().encode(`\r\n--${boundary}--`);
+      const combined = new Uint8Array(metaPart.byteLength + xlsxBuffer.byteLength + endPart.byteLength);
+      combined.set(metaPart, 0);
+      combined.set(new Uint8Array(xlsxBuffer), metaPart.byteLength);
+      combined.set(endPart, metaPart.byteLength + xlsxBuffer.byteLength);
+
+      const createSheet = await fetch(
+        'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token.accessToken}`,
+            'Content-Type': `multipart/related; boundary=${boundary}`,
+          },
+          body: combined,
+        },
+      );
+      if (createSheet.ok) {
+        const createdSheet = (await createSheet.json()) as { id: string; webViewLink?: string };
+        sheetId = createdSheet.id;
+        sheetUrl = createdSheet.webViewLink;
+      }
+    }
+  } catch {
+    // JSON backup already succeeded; keep non-blocking
+  }
+
   const nextMeta: DirectDriveMeta = {
     ...meta,
     lastSyncedAt: new Date().toISOString(),
@@ -292,6 +387,14 @@ export async function syncSnapshotToDirectDrive(
     fileIdsByWorkspace: datedCopy
       ? meta.fileIdsByWorkspace
       : { ...meta.fileIdsByWorkspace, [snapshot.workspace.id]: fileId },
+    sheetIdsByWorkspace:
+      !datedCopy && sheetId
+        ? { ...(meta.sheetIdsByWorkspace ?? {}), [snapshot.workspace.id]: sheetId }
+        : meta.sheetIdsByWorkspace ?? {},
+    sheetUrlsByWorkspace:
+      !datedCopy && sheetUrl
+        ? { ...(meta.sheetUrlsByWorkspace ?? {}), [snapshot.workspace.id]: sheetUrl }
+        : meta.sheetUrlsByWorkspace ?? {},
   };
   saveDirectDriveMeta(nextMeta);
   return { fileId, meta: nextMeta };

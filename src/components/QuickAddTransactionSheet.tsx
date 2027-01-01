@@ -93,7 +93,7 @@ export const QuickAddTransactionSheet: React.FC<Props> = ({ open, defaultProject
         <div className="flex items-center justify-between mb-4">
           <div>
             <h3 className="text-lg font-bold text-[#1C1F1D]">Quick Entry</h3>
-            <p className="text-xs text-[#5C635E]">Saves to Supabase first (or offline queue if disconnected)</p>
+            <p className="text-xs text-[#5C635E]">Saved automatically to Cloud &amp; synced to Google Sheets</p>
           </div>
           <button
             type="button"

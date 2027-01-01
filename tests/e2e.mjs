@@ -59,7 +59,7 @@ try {
   const loadMs = Date.now() - t0;
 
   // 1. Enter Persistent Offline Workspace
-  await page.getByRole('button', { name: 'Open Persistent Offline Workspace' }).click();
+  await page.getByRole('button', { name: 'Continue Offline' }).click();
   await page.getByRole('heading', { name: 'Financial Overview' }).waitFor({ timeout: 5000 });
 
   // 2. Verify ZERO infinite loops while idle
@@ -128,7 +128,7 @@ try {
 
   // 8. Check Backup & Sync + Settings + Mobile 390px layout
   await page.getByRole('button', { name: 'Backup & Sync', exact: true }).first().click();
-  await page.getByText(/Zero-Dependency Google Drive Failover/i).waitFor({ timeout: 5000 });
+  await page.getByText(/Google Sheets & Drive/i).first().waitFor({ timeout: 5000 });
   await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
   await page.getByText(/Custom Categories/i).waitFor({ timeout: 5000 });
 

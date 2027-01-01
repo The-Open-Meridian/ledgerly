@@ -27,16 +27,16 @@ export interface ExcelExportOptions {
 }
 
 /**
- * Generates a professionally formatted multi-sheet XLSX workbook using ExcelJS
- * (dynamically loaded browser bundle so initial PWA payload stays fast).
+ * Builds a professionally formatted multi-sheet XLSX ArrayBuffer using ExcelJS
+ * (used for both local .xlsx download and live Google Sheets sync in Drive).
  */
-export async function exportLedgerlyWorkbook(opts: ExcelExportOptions): Promise<void> {
+export async function buildLedgerlyWorkbookBuffer(opts: ExcelExportOptions): Promise<ArrayBuffer> {
   const ExcelJSModule = (await import('exceljs/dist/exceljs.min.js')) as unknown as {
     default?: typeof import('exceljs');
     Workbook?: typeof import('exceljs').Workbook;
   };
   const WorkbookCtor = ExcelJSModule.default?.Workbook ?? ExcelJSModule.Workbook;
-  if (!WorkbookCtor) throw new Error('Failed to load ExcelJS Workbook constructor.');
+  if (!WorkbookCtor) throw new Error('Failed to load Excel workbook engine.');
 
   const wb = new WorkbookCtor();
   wb.creator = 'Ledgerly';
@@ -159,6 +159,11 @@ export async function exportLedgerlyWorkbook(opts: ExcelExportOptions): Promise<
   }
 
   const buffer = await wb.xlsx.writeBuffer();
+  return buffer as ArrayBuffer;
+}
+
+export async function exportLedgerlyWorkbook(opts: ExcelExportOptions): Promise<void> {
+  const buffer = await buildLedgerlyWorkbookBuffer(opts);
   const blob = new Blob([buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });

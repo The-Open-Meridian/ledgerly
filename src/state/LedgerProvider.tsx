@@ -429,7 +429,7 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     await refreshOutboxCount();
     if (synced > 0 && activeSnapshot) {
       await loadSupabaseWorkspaceData(activeSnapshot.workspace);
-      showToast(`Synced ${synced} offline record${synced === 1 ? '' : 's'} to Supabase.`);
+      showToast(`Synced ${synced} offline record${synced === 1 ? '' : 's'} to Cloud.`);
     }
     return synced;
   }, [mode, activeSnapshot, loadSupabaseWorkspaceData, refreshOutboxCount, showToast]);
@@ -470,7 +470,7 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!active) return;
       if (directTok) {
         setDirectDriveToken(directTok);
-        showToastRef.current(`Google Drive Vault connected (${directTok.email || 'ready'}) — zero Supabase dependency!`);
+        showToastRef.current(`Google Sheets & Drive connected (${directTok.email || 'ready'}).`);
       }
 
       if (supabase) {
@@ -549,7 +549,7 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setActiveWorkspaceId(initial.workspace.id);
       return { [initial.workspace.id]: initial };
     });
-    showToast('Using persistent local IndexedDB workspace.');
+    showToast('Using offline workspace.');
   }, [showToast]);
 
   const signInWithEmail = async (email: string, password: string): Promise<string | null> => {
@@ -603,7 +603,7 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!error && wsId) {
         await loadSupabaseWorkspaces();
         setActiveWorkspaceId(wsId as string);
-        showToast(`Workspace "${name}" created in Supabase.`);
+        showToast(`Workspace "${name}" created.`);
         return;
       }
     }
@@ -721,7 +721,7 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const tx: Transaction = { ...input, id, workspaceId: wsId, updatedAt: now, syncState };
     persistSnapshot({ ...activeSnapshot, transactions: [tx, ...activeSnapshot.transactions] });
-    showToast(syncState === 'pending_offline' ? 'Saved offline. Will sync to Supabase when online.' : 'Transaction saved.');
+    showToast(syncState === 'pending_offline' ? 'Saved offline. Will sync automatically when online.' : 'Transaction saved.');
   };
 
   const archiveTransaction = async (txId: string) => {
@@ -994,7 +994,7 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const connectDirectGoogleDrive = () => {
     const ok = startDirectGoogleDriveAuth();
     if (!ok) {
-      showToast('Set VITE_GOOGLE_CLIENT_ID in .env (or GitHub Secrets) to enable Direct Google Drive Failover.');
+      showToast('Google Sheets & Drive sign-in is not configured yet.');
     }
   };
 
@@ -1017,8 +1017,8 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const { meta } = await syncSnapshotToDirectDrive(activeSnapshot, datedCopy);
       setDirectDriveMeta(meta);
       return datedCopy
-        ? `Saved dated backup snapshot in Google Drive -> ${meta.folderName}.`
-        : `Synced "${activeSnapshot.workspace.name}" to Google Drive -> ${meta.folderName}.`;
+        ? `Saved dated Google Sheet backup in Drive -> ${meta.folderName}.`
+        : `Updated live Google Sheet & backup in Drive -> ${meta.folderName}.`;
     } catch (err) {
       return err instanceof Error ? err.message : String(err);
     }

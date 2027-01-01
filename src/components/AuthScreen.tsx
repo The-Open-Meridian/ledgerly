@@ -52,7 +52,7 @@ export const AuthScreen: React.FC = () => {
           <div>
             <div className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-white/10 text-xs font-medium tracking-wide">
               <ShieldCheck className="w-4 h-4 text-[#A7D7C5]" />
-              <span>Supabase Primary DB · Offline-First PWA</span>
+              <span>Cloud Sync · Google Sheets &amp; Drive Backup</span>
             </div>
             <h1 className="mt-6 text-3xl font-bold tracking-tight">Ledgerly</h1>
             <p className="mt-2 text-[#D5E6DF] text-base">Know where every rupee goes.</p>
@@ -66,7 +66,7 @@ export const AuthScreen: React.FC = () => {
           <div className="mt-8 space-y-2.5 text-sm text-[#E7F0EC]">
             <div className="flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-[#A7D7C5] shrink-0" />
-              <span>Exact integer currency math (zero float drift)</span>
+              <span>Accurate project budgets, cash flow &amp; pending dues</span>
             </div>
             <div className="flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-[#A7D7C5] shrink-0" />
@@ -102,10 +102,8 @@ export const AuthScreen: React.FC = () => {
 
           {!supabaseConfigured && (
             <div className="mb-4 rounded-xl bg-[#FAF7F0] border border-[#E5DFD0] p-3 text-xs text-[#5C635E]">
-              Supabase credentials are not configured in <code className="font-mono">.env</code> yet. You can start
-              immediately in persistent local IndexedDB mode below, or add{' '}
-              <code className="font-mono">VITE_SUPABASE_URL</code> &amp;{' '}
-              <code className="font-mono">VITE_SUPABASE_ANON_KEY</code>.
+              Cloud sign-in is not connected on this device yet. You can start immediately in Offline Mode below and
+              back up to Google Drive or Excel anytime.
             </div>
           )}
 
@@ -196,7 +194,7 @@ export const AuthScreen: React.FC = () => {
             onClick={enterLocalMode}
             className="w-full py-2.5 rounded-xl bg-[#E7F0EC] hover:bg-[#d8e8e1] text-[#1B4D3E] text-sm font-semibold transition"
           >
-            Open Persistent Offline Workspace
+            Continue Offline
           </button>
         </div>
       </div>

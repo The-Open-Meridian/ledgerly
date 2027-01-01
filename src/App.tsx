@@ -100,14 +100,14 @@ const LedgerlyShell: React.FC = () => {
             {isOnline ? <Cloud className="w-3.5 h-3.5 text-[#15803D]" /> : <CloudOff className="w-3.5 h-3.5 text-[#B45309]" />}
             <span>
               {!isOnline
-                ? 'Offline Mode'
+                ? 'Offline'
                 : supabaseHealth === 'unavailable' && directDriveToken
-                  ? 'Drive Failover Active'
+                  ? 'Google Drive Synced'
                   : mode === 'supabase'
-                    ? 'Supabase Live'
+                    ? 'Cloud Synced'
                     : directDriveToken
-                      ? 'Google Drive Vault'
-                      : 'Local Persistent'}
+                      ? 'Google Drive Synced'
+                      : 'Local Mode'}
               {offlinePendingCount > 0 ? ` · ${offlinePendingCount} pending` : ''}
             </span>
           </div>
