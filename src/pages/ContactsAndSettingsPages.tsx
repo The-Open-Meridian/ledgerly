@@ -155,14 +155,25 @@ export const BackupSyncPage: React.FC = () => {
     e.target.value = '';
   };
 
-  const activeSheetUrl = activeWorkspace ? directDriveMeta.sheetUrlsByWorkspace?.[activeWorkspace.id] : undefined;
+  const isCloudConnected = googleStatus?.status === 'connected';
+  const isDriveConnectedAnywhere = Boolean(directDriveToken || isCloudConnected);
+  const connectedEmail = directDriveToken?.email || googleStatus?.googleEmail;
+  const activeSheetUrl =
+    (activeWorkspace ? directDriveMeta.sheetUrlsByWorkspace?.[activeWorkspace.id] : undefined) ||
+    (googleStatus?.workspaceSpreadsheetId
+      ? `https://docs.google.com/spreadsheets/d/${googleStatus.workspaceSpreadsheetId}/edit`
+      : undefined);
+  const activeFolderUrl =
+    directDriveMeta.folderWebUrl ||
+    (googleStatus?.driveFolderId ? `https://drive.google.com/drive/folders/${googleStatus.driveFolderId}` : undefined);
+  const lastSyncDisplay = directDriveMeta.lastSyncedAt || googleStatus?.lastSyncedAt;
 
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-[#1C1F1D]">Backup &amp; Sync</h1>
         <p className="text-sm text-[#5C635E]">
-          Your records stay safely synced in the Cloud and automatically mirrored to Google Sheets &amp; Google Drive.
+          Your records stay safely synced in the Cloud and automatically mirrored to Google Sheets &amp; Google Drive across all devices.
         </p>
       </div>
 
@@ -172,7 +183,7 @@ export const BackupSyncPage: React.FC = () => {
           {isOnline ? <Cloud className="w-5 h-5 text-[#15803D]" /> : <CloudOff className="w-5 h-5 text-[#B45309]" />}
           <div>
             <div className="text-sm font-bold text-[#1C1F1D]">
-              Cloud Sync ({!isOnline ? 'Offline' : mode === 'supabase' && supabaseHealth === 'healthy' ? 'Connected' : directDriveToken ? 'Synced via Google Drive' : 'Local Only'})
+              Cloud Sync ({!isOnline ? 'Offline' : mode === 'supabase' && supabaseHealth === 'healthy' ? 'Connected' : isDriveConnectedAnywhere ? 'Synced via Google Drive' : 'Local Only'})
             </div>
             <div className="text-xs text-[#5C635E]">
               {offlinePendingCount > 0
@@ -199,17 +210,17 @@ export const BackupSyncPage: React.FC = () => {
             <HardDrive className="w-5 h-5 text-[#1B4D3E]" />
             <div>
               <div className="text-sm font-bold text-[#1C1F1D]">
-                Google Sheets &amp; Drive ({directDriveMeta.folderName})
+                Google Sheets &amp; Drive ({googleStatus?.driveFolderName || directDriveMeta.folderName})
               </div>
               <div className="text-xs text-[#5C635E]">
-                {directDriveToken
-                  ? `Connected as ${directDriveToken.email || 'Google Account'} · Saves a live formatted Google Sheet + backup in your Drive folder`
+                {isDriveConnectedAnywhere
+                  ? `Connected as ${connectedEmail || 'Google Account'} · All devices sync to this same folder & Google Sheet`
                   : 'Connect your Google Account to keep a live Google Sheet and automatic backups in your Google Drive.'}
               </div>
             </div>
           </div>
 
-          {directDriveToken ? (
+          {isDriveConnectedAnywhere ? (
             <button
               type="button"
               onClick={disconnectDirectGoogleDrive}
@@ -238,9 +249,9 @@ export const BackupSyncPage: React.FC = () => {
             />
             <span>Auto-update Google Sheet &amp; Drive backup on every change</span>
           </label>
-          {directDriveMeta.lastSyncedAt && (
+          {lastSyncDisplay && (
             <span className="text-[#5C635E]">
-              Last synced: <strong>{new Date(directDriveMeta.lastSyncedAt).toLocaleString()}</strong>
+              Last synced: <strong>{new Date(lastSyncDisplay).toLocaleString()}</strong>
             </span>
           )}
           {activeSheetUrl && (
@@ -253,9 +264,9 @@ export const BackupSyncPage: React.FC = () => {
               Open Google Sheet →
             </a>
           )}
-          {directDriveMeta.folderWebUrl && (
+          {activeFolderUrl && (
             <a
-              href={directDriveMeta.folderWebUrl}
+              href={activeFolderUrl}
               target="_blank"
               rel="noreferrer"
               className="text-[#1B4D3E] font-semibold hover:underline"
@@ -265,44 +276,56 @@ export const BackupSyncPage: React.FC = () => {
           )}
         </div>
 
-        {directDriveToken && (
+        {isDriveConnectedAnywhere && (
           <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={async () => {
-                setBusyMsg('Updating your Google Sheet & Drive backup...');
-                const msg = await syncActiveToDirectDrive(false);
-                setBusyMsg(null);
-                showToast(msg);
-              }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1B4D3E] text-white text-xs font-semibold"
-            >
-              <RefreshCw className="w-3.5 h-3.5" /> Sync to Google Sheets Now
-            </button>
-            <button
-              type="button"
-              onClick={async () => {
-                setBusyMsg('Saving dated spreadsheet copy to Google Drive...');
-                const msg = await syncActiveToDirectDrive(true);
-                setBusyMsg(null);
-                showToast(msg);
-              }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-[#E5DFD0] text-[#1C1F1D] text-xs font-semibold"
-            >
-              <HardDrive className="w-3.5 h-3.5" /> Save Dated Backup Copy
-            </button>
-            <button
-              type="button"
-              onClick={async () => {
-                setBusyMsg('Restoring workspaces from Google Drive...');
-                const msg = await pullAllFromDirectDrive();
-                setBusyMsg(null);
-                showToast(msg);
-              }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-[#1B4D3E]/40 text-[#1B4D3E] text-xs font-semibold"
-            >
-              <Download className="w-3.5 h-3.5" /> Restore from Google Drive
-            </button>
+            {!directDriveToken ? (
+              <button
+                type="button"
+                onClick={connectDirectGoogleDrive}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4D3E] text-white text-xs font-semibold"
+              >
+                <RefreshCw className="w-3.5 h-3.5" /> Authorize Sync on This Device ({connectedEmail || 'Google'})
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setBusyMsg('Updating your Google Sheet & Drive backup...');
+                    const msg = await syncActiveToDirectDrive(false);
+                    setBusyMsg(null);
+                    showToast(msg);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1B4D3E] text-white text-xs font-semibold"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" /> Sync to Google Sheets Now
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setBusyMsg('Saving dated spreadsheet copy to Google Drive...');
+                    const msg = await syncActiveToDirectDrive(true);
+                    setBusyMsg(null);
+                    showToast(msg);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-[#E5DFD0] text-[#1C1F1D] text-xs font-semibold"
+                >
+                  <HardDrive className="w-3.5 h-3.5" /> Save Dated Backup Copy
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setBusyMsg('Restoring workspaces from Google Drive...');
+                    const msg = await pullAllFromDirectDrive();
+                    setBusyMsg(null);
+                    showToast(msg);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-[#1B4D3E]/40 text-[#1B4D3E] text-xs font-semibold"
+                >
+                  <Download className="w-3.5 h-3.5" /> Restore from Google Drive
+                </button>
+              </>
+            )}
           </div>
         )}
         {busyMsg && <p className="text-xs text-[#1B4D3E] font-medium">{busyMsg}</p>}
@@ -381,7 +404,7 @@ export const BackupSyncPage: React.FC = () => {
   );
 };
 
-export const SettingsPage: React.FC = () => {
+export const SettingsPage: React.FC<{ onOpenContacts?: () => void }> = ({ onOpenContacts }) => {
   const {
     user,
     workspaces,
@@ -407,20 +430,35 @@ export const SettingsPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div>
+        <h1 className="text-2xl font-bold text-[#1C1F1D]">Account &amp; Settings</h1>
+        <p className="text-sm text-[#5C635E]">Manage your account, workspaces, contacts, categories, and accounts.</p>
+      </div>
+
+      {/* Prominent Account & Sign Out Card (always visible on Mobile & Desktop) */}
+      <div className="rounded-2xl bg-white border border-[#E5DFD0] p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-[#1C1F1D]">Settings</h1>
-          <p className="text-sm text-[#5C635E]">
-            Signed in as <strong>{user?.fullName}</strong> ({user?.email})
-          </p>
+          <div className="text-sm font-bold text-[#1C1F1D]">{user?.fullName || 'Account'}</div>
+          <div className="text-xs text-[#5C635E]">{user?.email}</div>
         </div>
-        <button
-          type="button"
-          onClick={() => void signOut()}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-[#E5DFD0] bg-white text-xs font-semibold text-[#B91C1C]"
-        >
-          <LogOut className="w-4 h-4" /> Sign Out
-        </button>
+        <div className="flex flex-wrap gap-2">
+          {onOpenContacts && (
+            <button
+              type="button"
+              onClick={onOpenContacts}
+              className="px-3.5 py-2 rounded-xl bg-[#E7F0EC] text-[#1B4D3E] text-xs font-semibold"
+            >
+              Manage Contacts
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void signOut()}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-[#B91C1C]/30 bg-white text-xs font-semibold text-[#B91C1C]"
+          >
+            <LogOut className="w-4 h-4" /> Sign Out
+          </button>
+        </div>
       </div>
 
       {/* Workspaces */}

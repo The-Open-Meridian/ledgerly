@@ -104,7 +104,7 @@ export function saveDirectDriveMeta(meta: DirectDriveMeta): void {
  * Initiates a direct browser OAuth 2.0 token flow (drive.file scope only — least privilege).
  * Zero backend required; works even when Supabase is paused or unreachable.
  */
-export function startDirectGoogleDriveAuth(customClientId?: string): boolean {
+export function startDirectGoogleDriveAuth(loginHint?: string | null, customClientId?: string): boolean {
   const clientId = (customClientId || GOOGLE_CLIENT_ID || '').trim();
   if (!clientId || typeof window === 'undefined') return false;
   const redirectUri = GOOGLE_REDIRECT_URI || `${window.location.origin}${window.location.pathname}`;
@@ -116,6 +116,7 @@ export function startDirectGoogleDriveAuth(customClientId?: string): boolean {
     scope: 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/userinfo.email',
     state: 'ledgerly_direct_drive',
   });
+  if (loginHint) params.set('login_hint', loginHint);
   window.location.href = `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
   return true;
 }
@@ -222,11 +223,22 @@ async function ensureVaultFolder(accessToken: string, meta: DirectDriveMeta): Pr
 export async function syncSnapshotToDirectDrive(
   snapshot: WorkspaceSnapshot,
   datedCopy = false,
-): Promise<{ fileId: string; meta: DirectDriveMeta }> {
+  sharedCloudIds?: { folderId?: string | null; spreadsheetId?: string | null },
+): Promise<{ fileId: string; sheetId?: string; sheetUrl?: string; meta: DirectDriveMeta }> {
   const token = loadDirectDriveToken();
-  if (!token) throw new Error('Google Drive direct session expired. Click Reconnect Google Drive.');
+  if (!token) throw new Error('Refresh your Google Drive session on this device to sync.');
 
-  const meta = await ensureVaultFolder(token.accessToken, loadDirectDriveMeta());
+  const localMeta = loadDirectDriveMeta();
+  const seededMeta: DirectDriveMeta = {
+    ...localMeta,
+    folderId: sharedCloudIds?.folderId || localMeta.folderId,
+    sheetIdsByWorkspace:
+      sharedCloudIds?.spreadsheetId
+        ? { ...(localMeta.sheetIdsByWorkspace ?? {}), [snapshot.workspace.id]: sharedCloudIds.spreadsheetId }
+        : localMeta.sheetIdsByWorkspace ?? {},
+  };
+
+  const meta = await ensureVaultFolder(token.accessToken, seededMeta);
   const folderId = meta.folderId!;
   const jsonContent = JSON.stringify(snapshot, null, 2);
 
@@ -397,7 +409,7 @@ export async function syncSnapshotToDirectDrive(
         : meta.sheetUrlsByWorkspace ?? {},
   };
   saveDirectDriveMeta(nextMeta);
-  return { fileId, meta: nextMeta };
+  return { fileId, sheetId, sheetUrl, meta: nextMeta };
 }
 
 /**

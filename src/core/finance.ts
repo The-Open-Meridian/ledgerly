@@ -29,6 +29,7 @@ export function formatMoney(paise: number, currency: 'INR' | 'USD' | 'EUR' | 'GB
 
 export interface FinancialFilter {
   projectId?: string | null;
+  categoryId?: string | null;
   fromDate?: string | null; // YYYY-MM-DD
   toDate?: string | null; // YYYY-MM-DD
 }
@@ -46,6 +47,7 @@ export function filterTransactions(transactions: Transaction[], filter?: Financi
   return transactions.filter((tx) => {
     if (tx.archivedAt) return false;
     if (filter?.projectId && tx.projectId !== filter.projectId) return false;
+    if (filter?.categoryId && tx.categoryId !== filter.categoryId) return false;
     if (filter?.fromDate && tx.transactionDate < filter.fromDate) return false;
     if (filter?.toDate && tx.transactionDate > filter.toDate) return false;
     return true;

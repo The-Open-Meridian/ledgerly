@@ -189,12 +189,28 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setSnapshots((prev) => ({ ...prev, [next.workspace.id]: next }));
       void saveWorkspaceSnapshotLocally(next);
 
-      // Automatic Google Drive failover / direct vault sync (zero dependency on Supabase)
+      // Automatic Google Drive & Sheets sync (reusing shared cloud folder/sheet IDs across devices)
       const token = loadDirectDriveToken();
       const meta = loadDirectDriveMeta();
       if (token && navigator.onLine && (meta.autoSyncOnChange || supabaseHealth === 'unavailable' || mode === 'local')) {
-        void syncSnapshotToDirectDrive(next, false)
-          .then(({ meta: updated }) => setDirectDriveMeta(updated))
+        void syncSnapshotToDirectDrive(next, false, {
+          folderId: googleStatus?.driveFolderId ?? meta.folderId,
+          spreadsheetId: googleStatus?.workspaceSpreadsheetId ?? meta.sheetIdsByWorkspace?.[next.workspace.id],
+        })
+          .then(({ sheetId, meta: updated }) => {
+            setDirectDriveMeta(updated);
+            if (supabase && mode === 'supabase') {
+              void supabase.rpc('save_google_drive_metadata', {
+                p_workspace_id: next.workspace.id,
+                p_status: 'connected',
+                p_google_email: token.email ?? googleStatus?.googleEmail ?? null,
+                p_drive_folder_id: updated.folderId ?? null,
+                p_drive_folder_name: updated.folderName,
+                p_spreadsheet_id: sheetId ?? null,
+                p_last_synced_at: updated.lastSyncedAt ?? new Date().toISOString(),
+              });
+            }
+          })
           .catch((err) => {
             const failedMeta = { ...meta, lastError: String(err) };
             saveDirectDriveMeta(failedMeta);
@@ -202,7 +218,7 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           });
       }
     },
-    [mode, supabaseHealth],
+    [mode, supabaseHealth, googleStatus],
   );
 
   // Load workspace data from Supabase (Authoritative Source of Truth)
@@ -321,20 +337,42 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     void saveWorkspaceSnapshotLocally(snap);
 
     if (giRes.data) {
+      const folderId = giRes.data.drive_folder_id as string | null;
+      const sheetId = giRes.data.workspace_spreadsheet_id as string | null;
       setGoogleStatus({
         workspaceId: giRes.data.workspace_id,
         status: giRes.data.status,
         syncEnabled: Boolean(giRes.data.sync_enabled),
         googleEmail: giRes.data.google_email,
-        driveFolderId: giRes.data.drive_folder_id,
+        driveFolderId: folderId,
         driveFolderName: giRes.data.drive_folder_name,
-        workspaceSpreadsheetId: giRes.data.workspace_spreadsheet_id,
+        workspaceSpreadsheetId: sheetId,
         backupSchedule: giRes.data.backup_schedule,
         retentionCount: Number(giRes.data.retention_count ?? 12),
         lastSyncedAt: giRes.data.last_synced_at,
         lastBackupAt: giRes.data.last_backup_at,
         lastError: giRes.data.last_error,
       });
+
+      // Hydrate local Drive metadata from Cloud so laptop & mobile share the exact same folder & Google Sheet!
+      if (giRes.data.status === 'connected') {
+        const curMeta = loadDirectDriveMeta();
+        const hydrated: DirectDriveMeta = {
+          ...curMeta,
+          folderId: folderId || curMeta.folderId,
+          folderName: giRes.data.drive_folder_name || curMeta.folderName,
+          folderWebUrl: folderId ? `https://drive.google.com/drive/folders/${folderId}` : curMeta.folderWebUrl,
+          lastSyncedAt: giRes.data.last_synced_at || curMeta.lastSyncedAt,
+          sheetIdsByWorkspace: sheetId
+            ? { ...(curMeta.sheetIdsByWorkspace ?? {}), [ws.id]: sheetId }
+            : curMeta.sheetIdsByWorkspace ?? {},
+          sheetUrlsByWorkspace: sheetId
+            ? { ...(curMeta.sheetUrlsByWorkspace ?? {}), [ws.id]: `https://docs.google.com/spreadsheets/d/${sheetId}/edit` }
+            : curMeta.sheetUrlsByWorkspace ?? {},
+        };
+        saveDirectDriveMeta(hydrated);
+        setDirectDriveMeta(hydrated);
+      }
     } else {
       setGoogleStatus({
         workspaceId: ws.id,
@@ -992,7 +1030,7 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const connectDirectGoogleDrive = () => {
-    const ok = startDirectGoogleDriveAuth();
+    const ok = startDirectGoogleDriveAuth(googleStatus?.googleEmail || user?.email);
     if (!ok) {
       showToast('Google Sheets & Drive sign-in is not configured yet.');
     }
@@ -1001,21 +1039,56 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const disconnectDirectGoogleDrive = () => {
     saveDirectDriveToken(null);
     setDirectDriveToken(null);
-    showToast('Disconnected Direct Google Drive Vault.');
+    if (supabase && mode === 'supabase' && activeSnapshot) {
+      void supabase.rpc('save_google_drive_metadata', {
+        p_workspace_id: activeSnapshot.workspace.id,
+        p_status: 'disconnected',
+      });
+      setGoogleStatus((prev) => (prev ? { ...prev, status: 'disconnected', syncEnabled: false } : prev));
+    }
+    showToast('Disconnected Google Sheets & Drive.');
   };
 
   const toggleDirectDriveAutoSync = (enabled: boolean) => {
     const next = { ...directDriveMeta, autoSyncOnChange: enabled };
     saveDirectDriveMeta(next);
     setDirectDriveMeta(next);
-    showToast(enabled ? 'Auto-sync to Google Drive Vault enabled.' : 'Auto-sync to Google Drive Vault paused.');
+    showToast(enabled ? 'Auto-sync to Google Sheets enabled.' : 'Auto-sync to Google Sheets paused.');
   };
 
   const syncActiveToDirectDrive = async (datedCopy = false): Promise<string> => {
     if (!activeSnapshot) return 'No active workspace to sync.';
     try {
-      const { meta } = await syncSnapshotToDirectDrive(activeSnapshot, datedCopy);
+      const token = loadDirectDriveToken();
+      const { sheetId, meta } = await syncSnapshotToDirectDrive(activeSnapshot, datedCopy, {
+        folderId: googleStatus?.driveFolderId ?? directDriveMeta.folderId,
+        spreadsheetId: googleStatus?.workspaceSpreadsheetId ?? directDriveMeta.sheetIdsByWorkspace?.[activeSnapshot.workspace.id],
+      });
       setDirectDriveMeta(meta);
+      if (supabase && mode === 'supabase') {
+        await supabase.rpc('save_google_drive_metadata', {
+          p_workspace_id: activeSnapshot.workspace.id,
+          p_status: 'connected',
+          p_google_email: token?.email ?? googleStatus?.googleEmail ?? null,
+          p_drive_folder_id: meta.folderId ?? null,
+          p_drive_folder_name: meta.folderName,
+          p_spreadsheet_id: sheetId ?? googleStatus?.workspaceSpreadsheetId ?? null,
+          p_last_synced_at: meta.lastSyncedAt ?? new Date().toISOString(),
+        });
+        setGoogleStatus((prev) => ({
+          workspaceId: activeSnapshot.workspace.id,
+          status: 'connected',
+          syncEnabled: true,
+          googleEmail: token?.email ?? prev?.googleEmail ?? null,
+          driveFolderId: meta.folderId ?? prev?.driveFolderId ?? null,
+          driveFolderName: meta.folderName,
+          workspaceSpreadsheetId: sheetId ?? prev?.workspaceSpreadsheetId ?? null,
+          backupSchedule: prev?.backupSchedule ?? 'weekly',
+          retentionCount: prev?.retentionCount ?? 12,
+          lastSyncedAt: meta.lastSyncedAt ?? new Date().toISOString(),
+          lastBackupAt: datedCopy ? new Date().toISOString() : prev?.lastBackupAt,
+        }));
+      }
       return datedCopy
         ? `Saved dated Google Sheet backup in Drive -> ${meta.folderName}.`
         : `Updated live Google Sheet & backup in Drive -> ${meta.folderName}.`;

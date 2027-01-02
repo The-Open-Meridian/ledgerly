@@ -117,26 +117,41 @@ const LedgerlyShell: React.FC = () => {
       {/* Main Content */}
       <main className="flex-1 md:pl-64 pb-24 md:pb-10">
         {/* Mobile Top Header */}
-        <header className="md:hidden sticky top-0 z-30 bg-[#FAF7F0]/95 backdrop-blur border-b border-[#E5DFD0] px-4 py-3 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-lg bg-[#1B4D3E] text-[#FAF7F0] font-bold flex items-center justify-center text-sm">
+        <header className="md:hidden sticky top-0 z-30 bg-[#FAF7F0]/95 backdrop-blur border-b border-[#E5DFD0] px-4 py-3 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-7 h-7 rounded-lg bg-[#1B4D3E] text-[#FAF7F0] font-bold flex items-center justify-center text-sm shrink-0">
               L
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="text-sm font-bold leading-tight">Ledgerly</div>
-              <div className="text-[10px] text-[#5C635E] truncate max-w-[160px]">{activeWorkspace.name}</div>
+              <div className="text-[10px] text-[#5C635E] truncate">{activeWorkspace.name}</div>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setQuickAddProjectId(undefined);
-              setQuickAddOpen(true);
-            }}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#1B4D3E] text-white text-xs font-semibold"
-          >
-            <Plus className="w-3.5 h-3.5" /> Add
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setNav('settings')}
+              aria-label="Account & Settings"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold ${
+                nav === 'settings'
+                  ? 'bg-[#E7F0EC] border-[#1B4D3E]/40 text-[#1B4D3E]'
+                  : 'bg-white border-[#E5DFD0] text-[#1C1F1D]'
+              }`}
+            >
+              <Settings className="w-3.5 h-3.5" />
+              <span className="max-w-[70px] truncate">{user.fullName.split(' ')[0]}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setQuickAddProjectId(undefined);
+                setQuickAddOpen(true);
+              }}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#1B4D3E] text-white text-xs font-semibold"
+            >
+              <Plus className="w-3.5 h-3.5" /> Add
+            </button>
+          </div>
         </header>
 
         <div className="max-w-6xl mx-auto p-4 sm:p-6 lg:p-8">
@@ -169,7 +184,7 @@ const LedgerlyShell: React.FC = () => {
           {nav === 'reports' && <ReportsPage />}
           {nav === 'contacts' && <ContactsPage />}
           {nav === 'sync' && <BackupSyncPage />}
-          {nav === 'settings' && <SettingsPage />}
+          {nav === 'settings' && <SettingsPage onOpenContacts={() => setNav('contacts')} />}
         </div>
       </main>
 

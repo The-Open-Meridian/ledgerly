@@ -134,6 +134,9 @@ try {
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(150);
+  // Verify Account & Settings button + Sign Out are reachable on mobile!
+  await page.getByRole('button', { name: 'Account & Settings' }).click();
+  await page.getByRole('button', { name: /Sign Out/i }).waitFor({ timeout: 5000 });
   const overflowPx = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   if (overflowPx > 2) throw new Error(`Mobile horizontal overflow: ${overflowPx}px`);
 

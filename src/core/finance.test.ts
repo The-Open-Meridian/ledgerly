@@ -198,4 +198,55 @@ describe('Ledgerly financial engine', () => {
     expect(isSupabaseOutageOrQuotaError({ message: 'TypeError: Failed to fetch' })).toBe(true);
     expect(isSupabaseOutageOrQuotaError({ status: 400, code: '23505', message: 'duplicate key value' })).toBe(false);
   });
+
+  it('handles large construction crore amounts, floating-point precision, date & category filters, and project isolation', () => {
+    // 0.1 + 0.2 floating point classic check in paise
+    expect(toPaise(0.1) + toPaise(0.2)).toBe(toPaise(0.3));
+    expect(toPaise(25000000.75)).toBe(2500000075);
+    expect(fromPaise(2500000075)).toBe(25000000.75);
+
+    const PROJ_B = '99999999-9999-9999-9999-999999999999';
+    const extraTx: Transaction[] = [
+      ...sampleTransactions,
+      {
+        id: 'tx-proj-b',
+        workspaceId: WS_ID,
+        type: 'expense',
+        amountPaise: toPaise(99999),
+        projectId: PROJ_B,
+        categoryId: CAT_LABOUR,
+        transactionDate: '2026-02-10',
+        description: 'Other project expense',
+        paymentMethod: 'cash',
+        updatedAt: '2026-02-10T10:00:00Z',
+      },
+      {
+        id: 'tx-archived',
+        workspaceId: WS_ID,
+        type: 'expense',
+        amountPaise: toPaise(77777),
+        projectId: PROJ_A,
+        categoryId: CAT_LABOUR,
+        transactionDate: '2026-02-11',
+        description: 'Archived duplicate',
+        paymentMethod: 'cash',
+        archivedAt: '2026-02-12T00:00:00Z',
+        updatedAt: '2026-02-12T00:00:00Z',
+      },
+    ];
+
+    // Project A must not include Project B or archived transactions
+    const projAOnly = computeFinancialSummary(extraTx, sampleObligations, { projectId: PROJ_A });
+    expect(projAOnly.totalExpensePaise).toBe(toPaise(120000));
+
+    // Category filter: only Materials in Jan 2026 (85,000.50 - 5,000.50 refund = 80,000)
+    const janMaterials = computeFinancialSummary(extraTx, [], {
+      projectId: PROJ_A,
+      categoryId: CAT_MATERIALS,
+      fromDate: '2026-01-01',
+      toDate: '2026-01-31',
+    });
+    expect(janMaterials.totalExpensePaise).toBe(toPaise(80000));
+    expect(janMaterials.totalIncomePaise).toBe(0);
+  });
 });
